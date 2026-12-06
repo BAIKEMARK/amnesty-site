@@ -10,9 +10,9 @@
     "赦免"
   ],
   "durationSeconds": 308.0,
-  "checkedAt": "2026-12-06T21:43:24+08:00",
+  "checkedAt": "2026-12-07T05:58:52+08:00",
   "updatedAt": "2026-12-05T21:34:32+08:00",
-  "lastError": "BilibiliError: 视频 BV1rwnv6nEuV 评论抓取未完成：HTTPError: 412 Client Error: Precondition Failed for url: https://api.bilibili.com/x/v2/reply/main?oid=117476767567980&type=1&mode=2&next=0&ps=20&pagination_str=%7B%22offset%22%3A%22%22%7D",
+  "lastError": "BilibiliError: 动态 1277821494352674851 评论抓取未完成：HTTPError: 412 Client Error: Precondition Failed for url: https://api.bilibili.com/x/v2/reply/main?oid=117723392777927&type=1&mode=2&next=0&ps=20&pagination_str=%7B%22offset%22%3A%22%22%7D",
   "truncatedContents": 2,
   "truncatedMissing": 27482,
   "incremental": true,
