@@ -11,7 +11,9 @@
 水位与语境写在 site/crawl-state.json：水位只按根评论的时间推进，且只在
 data.json 落盘成功之后才前进，所以中途失败下一轮会重抓同一段（靠 merge 去重），
 不会漏也不会重复。失败时保留上一次的数据，只把 status.json 的 result 写成
-failed，站点不会空白。
+failed，站点不会空白。单个内容被风控（HTTP 412）拦下时不再整轮作废：
+失败明细记进 status.json 的 contentErrors、result 写成 partial，其余内容照常
+合并发布；失败内容的水位不动，下一轮重抓。
 """
 from __future__ import annotations
 
@@ -40,6 +42,8 @@ STATUS_PATH = SITE / "status.json"
 CRAWL_STATE_PATH = SITE / "crawl-state.json"
 PRIVATE_CHANNEL = "私信"
 DEFAULT_KEYWORDS = ["赦免"]
+# 站点抓取用的评论请求间隔（秒）。0.2 秒在机房出口 IP 上太容易撞 412。
+COMMENT_REQUEST_INTERVAL = 0.6
 CHINA_TIME = timezone(timedelta(hours=8))
 
 
@@ -71,7 +75,8 @@ def write_status(path: Path, **fields: Any) -> dict[str, Any]:
         except ValueError:
             previous = {}
     payload = {**previous, **fields, "checkedAt": now().isoformat(timespec="seconds")}
-    if payload.get("result") == "ok":
+    if payload.get("result") in {"ok", "partial"}:
+        # partial 也确实合并并发布了新数据，updatedAt 照常前进。
         payload["updatedAt"] = payload["checkedAt"]
     write_atomic(path, json.dumps(payload, ensure_ascii=False, indent=2) + "\n")
     return payload
@@ -106,7 +111,8 @@ def fetch_rows(
     def progress(channel: str, completed: int, total: int, count: int) -> None:
         print(f"[抓取] {channel} {completed}/{total}，累计 {count} 条评论", flush=True)
 
-    client = BilibiliClient(settings)
+    # 评论接口的风控按请求量记分：放慢节奏，比事后重试划算。
+    client = BilibiliClient(settings, comment_request_interval=COMMENT_REQUEST_INTERVAL)
     rows = client.export_owned_comments(
         progress=progress,
         watermarks=watermarks,
@@ -128,6 +134,13 @@ def fetch_rows(
         for info in truncations:
             print(f"        {info.get('channel')} {info.get('oid')}: 拿到 {info.get('got')} / 声明 {info.get('declared')}")
     print(f"[抓取] 本轮拿到 {len(rows)} 条评论，水位有更新的内容 {client.last_watermark_updates} 个")
+    if client.last_content_errors:
+        meta["contentErrors"] = list(client.last_content_errors)
+        meta["contentFailed"] = len(client.last_content_errors)
+        print(f"[抓取] {len(client.last_content_errors)} 个内容未完成，已记入 status.json；"
+              "这些内容的水位不动，下一轮重抓")
+        for item in client.last_content_errors[:10]:
+            print(f"        {item.get('channel', '')} {item.get('oid', '')}: {item.get('error', '')}")
 
     if include_private and settings.bili_user_id:
         try:
@@ -384,9 +397,17 @@ def main(argv: list[str] | None = None) -> int:
             print(f"[MBTI] 本轮跳过：{type(exc).__name__}: {exc}")
     if args.standalone:
         builder.build(standalone=True, out=site / "dist-standalone")
+    content_errors = list(meta.get("contentErrors") or [])
+    result = "partial" if content_errors else "ok"
+    if content_errors:
+        # 让 Actions 页面直接看到，不点进日志也能发现这轮有内容没抓全。
+        for item in content_errors[:10]:
+            print(f"::warning::{item.get('channel', '')} {item.get('oid', '')} "
+                  f"抓取未完成：{item.get('error', '')}")
     write_status(
         status_path,
-        result="ok",
+        result=result,
+        lastError=(f"{len(content_errors)} 个内容抓取未完成，详见 contentErrors" if content_errors else ""),
         people=stats["people"],
         comments=stats["comments"],
         addedPeople=stats["addedPeople"],

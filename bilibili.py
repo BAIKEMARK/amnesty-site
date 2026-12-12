@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import hashlib
+import random
 import re
 import urllib.parse
 import time
@@ -84,6 +85,13 @@ def cursor_moved(cursor: dict[str, Any] | None, offset: str | None) -> bool:
 
 class BilibiliClient:
     API = "https://api.bilibili.com"
+    # 评论接口的风控（HTTP 412）按「浏览器 UA + buvid 指纹 + 出口 IP」综合判定：
+    # 机房 IP 上只带 SESSDATA 的请求很容易被拦。指纹从公开接口取，取不到就照旧裸跑。
+    BUVID_URL = "https://api.bilibili.com/x/frontend/finger/spi"
+    COMMENT_USER_AGENT = (
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+        "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+    )
     SESSIONS_URL = "https://api.vc.bilibili.com/session_svr/v1/session_svr/get_sessions"
     MESSAGES_URL = "https://api.vc.bilibili.com/svr_sync/v1/svr_sync/fetch_session_msgs"
     SEND_MESSAGE_URL = "https://api.vc.bilibili.com/web_im/v1/web_im/send_msg"
@@ -95,6 +103,7 @@ class BilibiliClient:
         *,
         comment_request_interval: float = 0.2,
         comment_retry_attempts: int = 6,
+        comment_412_cooldown: float = 45.0,
     ):
         self.settings = settings
         self._owns_http = http is None
@@ -119,6 +128,14 @@ class BilibiliClient:
         self.last_watermark_updates = 0
         # 撞上平台分页上限的内容：记下来如实报告，而不是假装抓全了。
         self.last_truncations: dict[str, dict[str, Any]] = {}
+        # 412 是按出口 IP 记分的风控：命中后让所有评论请求一起冷却，而不是原地重试。
+        self.comment_412_cooldown = max(0.0, float(comment_412_cooldown))
+        self._comment_cooldown_until = 0.0
+        # buvid 指纹：None=还没取；_buvid_unavailable=True 表示取不到（不再重试）。
+        self._buvid: dict[str, str] | None = None
+        self._buvid_unavailable = False
+        # 本轮没抓完整的内容：如实记账，水位不动，下一轮重抓。
+        self.last_content_errors: list[dict[str, Any]] = []
         if hasattr(self.http, "headers"):
             self.http.headers.update({
                 "User-Agent": "Mozilla/5.0 BilibiliPersonalityAgent/1.0",
@@ -145,6 +162,62 @@ class BilibiliClient:
         })
         return headers
 
+    def _comment_headers(self) -> dict[str, str]:
+        """评论接口的请求头：登录态 + 浏览器 UA + buvid 指纹。
+
+        B 站评论接口的风控会把「非浏览器 UA、只有 SESSDATA、没有 buvid」的请求
+        判成脚本，机房出口 IP 上尤其容易直接返回 412。指纹取不到时按原来的方式
+        裸跑，绝不能因为取指纹失败就不抓。
+        """
+        headers = self._headers()
+        headers["User-Agent"] = self.COMMENT_USER_AGENT
+        cookies = [headers["Cookie"].rstrip("; ")]
+        cookies.extend(f"{name}={value}" for name, value in self._ensure_buvid().items())
+        headers["Cookie"] = "; ".join(cookies)
+        return headers
+
+    def _ensure_buvid(self) -> dict[str, str]:
+        """取一次 buvid3/buvid4 指纹并缓存；失败只记为不可用，不影响抓取。"""
+        if self._buvid is not None or self._buvid_unavailable:
+            return self._buvid or {}
+        if not self.settings.bili_sessdata:
+            # 公开只读路径不需要指纹，也免得测试用的假 HTTP 多收一个请求。
+            self._buvid_unavailable = True
+            return {}
+        try:
+            payload = self._json(self.http.get(
+                self.BUVID_URL,
+                headers={"User-Agent": self.COMMENT_USER_AGENT, "Referer": "https://www.bilibili.com/"},
+                timeout=10,
+            ))
+            data = payload.get("data") or {}
+            b3, b4 = str(data.get("b_3") or ""), str(data.get("b_4") or "")
+            if b3:
+                self._buvid = {"buvid3": b3, "b_nut": str(int(time.time()))}
+                if b4:
+                    self._buvid["buvid4"] = b4
+            else:
+                self._buvid_unavailable = True
+        except Exception:  # noqa: BLE001 - 指纹只影响风控概率，取不到就照旧抓
+            self._buvid_unavailable = True
+        return self._buvid or {}
+
+    def _wait_for_comment_slot(self) -> None:
+        """评论请求的节流：固定间隔 + 随机抖动 + 412 之后的全局冷却。"""
+        with self._comment_request_lock:
+            now = time.monotonic()
+            wait = max(
+                self.comment_request_interval - (now - self._comment_last_request_at),
+                self._comment_cooldown_until - now,
+                0.0,
+            )
+            if self.comment_request_interval > 0:
+                # 固定节奏容易被识别成脚本；间隔为 0（测试）时不加抖动。
+                wait += random.uniform(0.0, self.comment_request_interval * 0.5)
+            if wait > 0:
+                time.sleep(wait)
+            self._comment_last_request_at = time.monotonic()
+
     def _json(self, response: requests.Response) -> dict[str, Any]:
         response.raise_for_status()
         payload = response.json()
@@ -156,13 +229,9 @@ class BilibiliClient:
     def _comment_json(self, url: str, *, params: dict[str, Any]) -> dict[str, Any]:
         """Make a throttled comment API request and retry transient failures."""
         for attempt in range(self.comment_retry_attempts):
-            with self._comment_request_lock:
-                wait = self.comment_request_interval - (time.monotonic() - self._comment_last_request_at)
-                if wait > 0:
-                    time.sleep(wait)
-                self._comment_last_request_at = time.monotonic()
+            self._wait_for_comment_slot()
             try:
-                return self._json(self.http.get(url, headers=self._headers(), params=params, timeout=15))
+                return self._json(self.http.get(url, headers=self._comment_headers(), params=params, timeout=15))
             except BilibiliApiError as exc:
                 # -352 is Bilibili's rate-limit response. Other API errors are
                 # usually permanent (invalid oid, unavailable content, etc.).
@@ -172,6 +241,10 @@ class BilibiliClient:
             except requests.HTTPError as exc:
                 status = getattr(exc.response, "status_code", None)
                 # 412 是 B 站的风控限流，等一等通常能恢复；其余 4xx 基本是永久错误。
+                if status == 412:
+                    # 412 按出口 IP 记分：原地重试只会继续加计分，改成全局冷却，
+                    # 下一条评论请求会等满冷却再发。
+                    self._comment_cooldown_until = time.monotonic() + self.comment_412_cooldown
                 if status is not None and status not in {408, 412, 429} and status < 500:
                     raise
                 if attempt + 1 >= self.comment_retry_attempts:
@@ -561,16 +634,19 @@ class BilibiliClient:
         each content is walked newest-first and stops once it is older than the
         stored watermark. ``watermarks=None`` performs a full crawl.
 
-        If any content cannot be fully read, raise instead of returning a
-        partial result. The caller should only write the CSV after success.
-        New watermarks are exposed on ``self.last_watermarks`` so the caller can
-        advance them only after the data has been persisted.
+        A single content that cannot be read no longer aborts the whole round:
+        it is recorded on ``self.last_content_errors`` and its watermark stays
+        where it was, so the next round re-reads it. The round still raises when
+        nothing could be read at all. New watermarks are exposed on
+        ``self.last_watermarks`` so the caller can advance them only after the
+        data has been persisted.
         """
         records: list[dict[str, Any]] = []
         marks = {str(key): int(value or 0) for key, value in (watermarks or {}).items()}
         updated = dict(marks)
         incremental = watermarks is not None
         self.last_watermark_updates = 0
+        self.last_content_errors = []
 
         def sweep(channel: str, oid: int | str, comment_type: int, url: str, declared: int = 0) -> None:
             nonlocal records
@@ -606,29 +682,54 @@ class BilibiliClient:
                 self.last_watermark_updates += 1
             records.extend(self.comment_record(x, channel=channel, oid=oid, comment_type=comment_type, url=url) for x in found)
 
+        attempted = 0
+        succeeded = 0
+
+        def attempt(channel: str, oid: int | str, comment_type: int, url: str, declared: int = 0) -> None:
+            """抓一个内容；失败只记账，不拖垮整轮。
+
+            失败内容的水位保持不动，下一轮会从旧水位重抓，不会漏评论。
+            """
+            nonlocal attempted, succeeded
+            attempted += 1
+            try:
+                sweep(channel, oid, comment_type, url, declared=declared)
+            except Exception as exc:  # noqa: BLE001 - 单个内容失败不该让整轮作废
+                self.last_content_errors.append({
+                    "kind": "content", "channel": channel, "oid": str(oid), "url": url,
+                    "error": f"{type(exc).__name__}: {exc}",
+                })
+            else:
+                succeeded += 1
+
+        videos: list[dict[str, Any]] = []
         try:
             videos = self.get_owned_videos()
-        except Exception as exc:
-            if isinstance(exc, BilibiliError):
-                raise
-            raise BilibiliError(f"账号投稿列表抓取失败：{type(exc).__name__}: {exc}") from exc
+        except Exception as exc:  # noqa: BLE001 - 列表拿不到只记账，动态那边可能还能抓
+            self.last_content_errors.append({
+                "kind": "list", "channel": "视频", "oid": "", "url": "",
+                "error": f"{type(exc).__name__}: {exc}",
+            })
         for index, video in enumerate(videos, start=1):
             aid, bvid = video.get("aid"), video.get("bvid")
             if not aid:
-                raise BilibiliError(f"投稿列表第 {index} 项缺少 aid，无法确认评论抓取完整")
+                self.last_content_errors.append({
+                    "kind": "content", "channel": "视频", "oid": "", "url": "",
+                    "error": f"投稿列表第 {index} 项缺少 aid，无法确认评论抓取完整",
+                })
+                continue
             url = f"https://www.bilibili.com/video/{bvid}" if bvid else ""
-            try:
-                sweep("视频", aid, 1, url, declared=int(video.get("comment") or 0))
-            except Exception as exc:
-                raise BilibiliError(f"视频 {bvid or aid} 评论抓取未完成：{type(exc).__name__}: {exc}") from exc
+            attempt("视频", aid, 1, url, declared=int(video.get("comment") or 0))
             if progress:
                 progress("视频", index, len(videos), len(records))
+        dynamics: list[dict[str, Any]] = []
         try:
             dynamics = self.get_owned_dynamics()
-        except Exception as exc:
-            if isinstance(exc, BilibiliError):
-                raise
-            raise BilibiliError(f"账号动态列表抓取失败：{type(exc).__name__}: {exc}") from exc
+        except Exception as exc:  # noqa: BLE001 - 列表拿不到只记账，投稿那边可能已经抓到
+            self.last_content_errors.append({
+                "kind": "list", "channel": "动态", "oid": "", "url": "",
+                "error": f"{type(exc).__name__}: {exc}",
+            })
         for index, item in enumerate(dynamics, start=1):
             basic = item.get("basic") or {}
             oid = basic.get("comment_id_str") or item.get("id_str")
@@ -637,12 +738,19 @@ class BilibiliClient:
                 continue
             url = f"https://www.bilibili.com/opus/{item.get('id_str')}" if item.get("id_str") else ""
             stat = (((item.get("modules") or {}).get("module_stat") or {}).get("comment") or {})
-            try:
-                sweep("动态", oid, comment_type, url, declared=int(stat.get("count") or 0))
-            except Exception as exc:
-                raise BilibiliError(f"动态 {item.get('id_str') or oid} 评论抓取未完成：{type(exc).__name__}: {exc}") from exc
+            attempt("动态", oid, comment_type, url, declared=int(stat.get("count") or 0))
             if progress:
                 progress("动态", index, len(dynamics), len(records))
+        if attempted and not succeeded:
+            # 一个内容都没抓成：这不是「部分成功」，不能当成正常轮次发布。
+            first = self.last_content_errors[0] if self.last_content_errors else {}
+            raise BilibiliError(
+                f"本轮 {attempted} 个内容全部抓取失败，放弃本轮：{first.get('error', '')}"
+            )
+        if not videos and not dynamics and self.last_content_errors:
+            raise BilibiliError(
+                f"投稿与动态列表都抓不到，本轮无法抓取：{self.last_content_errors[0].get('error', '')}"
+            )
         unique: dict[tuple[str, str, str], dict[str, Any]] = {}
         for record in records:
             key = (record["评论类型"], record["内容ID"], record["评论ID"])
