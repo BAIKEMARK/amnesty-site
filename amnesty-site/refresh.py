@@ -42,8 +42,11 @@ STATUS_PATH = SITE / "status.json"
 CRAWL_STATE_PATH = SITE / "crawl-state.json"
 PRIVATE_CHANNEL = "私信"
 DEFAULT_KEYWORDS = ["赦免"]
-# 站点抓取用的评论请求间隔（秒）。0.2 秒在机房出口 IP 上太容易撞 412。
-COMMENT_REQUEST_INTERVAL = 0.6
+# 站点抓取用的评论请求间隔（秒）。比主 Agent 的 0.2 秒略慢；真正撞上 412 时
+# 由 BilibiliClient 自适应放大间隔（最多 8 倍），平时不无谓拖慢全量对账。
+COMMENT_REQUEST_INTERVAL = 0.3
+# 连续这么多内容抓取失败就提前收尾，把已抓到的合并发布，避免整轮被拖到超时。
+MAX_CONSECUTIVE_CONTENT_FAILURES = 3
 CHINA_TIME = timezone(timedelta(hours=8))
 
 
@@ -112,7 +115,11 @@ def fetch_rows(
         print(f"[抓取] {channel} {completed}/{total}，累计 {count} 条评论", flush=True)
 
     # 评论接口的风控按请求量记分：放慢节奏，比事后重试划算。
-    client = BilibiliClient(settings, comment_request_interval=COMMENT_REQUEST_INTERVAL)
+    client = BilibiliClient(
+        settings,
+        comment_request_interval=COMMENT_REQUEST_INTERVAL,
+        max_consecutive_content_failures=MAX_CONSECUTIVE_CONTENT_FAILURES,
+    )
     rows = client.export_owned_comments(
         progress=progress,
         watermarks=watermarks,
@@ -141,6 +148,9 @@ def fetch_rows(
               "这些内容的水位不动，下一轮重抓")
         for item in client.last_content_errors[:10]:
             print(f"        {item.get('channel', '')} {item.get('oid', '')}: {item.get('error', '')}")
+    if client.last_round_cut_short:
+        meta["cutShort"] = client.last_round_cut_short
+        print(f"[抓取] {client.last_round_cut_short}：已抓到的照常合并发布，剩下的下一轮重抓")
 
     if include_private and settings.bili_user_id:
         try:

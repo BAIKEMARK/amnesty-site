@@ -88,6 +88,8 @@ class BilibiliClient:
     # 评论接口的风控（HTTP 412）按「浏览器 UA + buvid 指纹 + 出口 IP」综合判定：
     # 机房 IP 上只带 SESSDATA 的请求很容易被拦。指纹从公开接口取，取不到就照旧裸跑。
     BUVID_URL = "https://api.bilibili.com/x/frontend/finger/spi"
+    # 撞到 412 后评论间隔最多放大到这么多倍；之后每成功一次缩回 2%。
+    MAX_COMMENT_SLOWDOWN = 8.0
     COMMENT_USER_AGENT = (
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
         "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
@@ -104,6 +106,7 @@ class BilibiliClient:
         comment_request_interval: float = 0.2,
         comment_retry_attempts: int = 6,
         comment_412_cooldown: float = 45.0,
+        max_consecutive_content_failures: int = 3,
     ):
         self.settings = settings
         self._owns_http = http is None
@@ -131,11 +134,17 @@ class BilibiliClient:
         # 412 是按出口 IP 记分的风控：命中后让所有评论请求一起冷却，而不是原地重试。
         self.comment_412_cooldown = max(0.0, float(comment_412_cooldown))
         self._comment_cooldown_until = 0.0
+        # 自适应降速：平时按基础间隔走；撞到 412 才把间隔放大，风控过去后慢慢恢复，
+        # 这样正常轮次不会被无谓地拖慢（每周全量对账离 150 分钟超时并不远）。
+        self._comment_slowdown = 1.0
         # buvid 指纹：None=还没取；_buvid_unavailable=True 表示取不到（不再重试）。
         self._buvid: dict[str, str] | None = None
         self._buvid_unavailable = False
         # 本轮没抓完整的内容：如实记账，水位不动，下一轮重抓。
         self.last_content_errors: list[dict[str, Any]] = []
+        # 连续这么多内容失败就提前收尾：继续一个个撞只会把整轮拖到超时。
+        self.max_consecutive_content_failures = max(0, int(max_consecutive_content_failures))
+        self.last_round_cut_short = ""
         if hasattr(self.http, "headers"):
             self.http.headers.update({
                 "User-Agent": "Mozilla/5.0 BilibiliPersonalityAgent/1.0",
@@ -205,15 +214,16 @@ class BilibiliClient:
     def _wait_for_comment_slot(self) -> None:
         """评论请求的节流：固定间隔 + 随机抖动 + 412 之后的全局冷却。"""
         with self._comment_request_lock:
+            interval = self.comment_request_interval * self._comment_slowdown
             now = time.monotonic()
             wait = max(
-                self.comment_request_interval - (now - self._comment_last_request_at),
+                interval - (now - self._comment_last_request_at),
                 self._comment_cooldown_until - now,
                 0.0,
             )
-            if self.comment_request_interval > 0:
+            if interval > 0:
                 # 固定节奏容易被识别成脚本；间隔为 0（测试）时不加抖动。
-                wait += random.uniform(0.0, self.comment_request_interval * 0.5)
+                wait += random.uniform(0.0, interval * 0.5)
             if wait > 0:
                 time.sleep(wait)
             self._comment_last_request_at = time.monotonic()
@@ -231,7 +241,7 @@ class BilibiliClient:
         for attempt in range(self.comment_retry_attempts):
             self._wait_for_comment_slot()
             try:
-                return self._json(self.http.get(url, headers=self._comment_headers(), params=params, timeout=15))
+                payload = self._json(self.http.get(url, headers=self._comment_headers(), params=params, timeout=15))
             except BilibiliApiError as exc:
                 # -352 is Bilibili's rate-limit response. Other API errors are
                 # usually permanent (invalid oid, unavailable content, etc.).
@@ -245,6 +255,9 @@ class BilibiliClient:
                     # 412 按出口 IP 记分：原地重试只会继续加计分，改成全局冷却，
                     # 下一条评论请求会等满冷却再发。
                     self._comment_cooldown_until = time.monotonic() + self.comment_412_cooldown
+                    self._comment_slowdown = min(
+                        self.MAX_COMMENT_SLOWDOWN, self._comment_slowdown * 3.0,
+                    )
                 if status is not None and status not in {408, 412, 429} and status < 500:
                     raise
                 if attempt + 1 >= self.comment_retry_attempts:
@@ -252,6 +265,11 @@ class BilibiliClient:
             except requests.RequestException:
                 if attempt + 1 >= self.comment_retry_attempts:
                     raise
+            else:
+                if self._comment_slowdown > 1.0:
+                    # 风控这一波过去了：每成功一次就把间隔往回缩一点。
+                    self._comment_slowdown = max(1.0, self._comment_slowdown * 0.98)
+                return payload
             time.sleep(min(30.0, 1.0 * (2 ** attempt)))
         raise AssertionError("unreachable")
 
@@ -636,8 +654,11 @@ class BilibiliClient:
 
         A single content that cannot be read no longer aborts the whole round:
         it is recorded on ``self.last_content_errors`` and its watermark stays
-        where it was, so the next round re-reads it. The round still raises when
-        nothing could be read at all. New watermarks are exposed on
+        where it was, so the next round re-reads it. After
+        ``max_consecutive_content_failures`` failures in a row the round stops
+        early (``last_round_cut_short``) instead of grinding towards the job
+        timeout. The round still raises when nothing could be read at all. New
+        watermarks are exposed on
         ``self.last_watermarks`` so the caller can advance them only after the
         data has been persisted.
         """
@@ -647,6 +668,7 @@ class BilibiliClient:
         incremental = watermarks is not None
         self.last_watermark_updates = 0
         self.last_content_errors = []
+        self.last_round_cut_short = ""
 
         def sweep(channel: str, oid: int | str, comment_type: int, url: str, declared: int = 0) -> None:
             nonlocal records
@@ -684,23 +706,34 @@ class BilibiliClient:
 
         attempted = 0
         succeeded = 0
+        consecutive_failures = 0
+        cut_short = False
 
         def attempt(channel: str, oid: int | str, comment_type: int, url: str, declared: int = 0) -> None:
             """抓一个内容；失败只记账，不拖垮整轮。
 
             失败内容的水位保持不动，下一轮会从旧水位重抓，不会漏评论。
             """
-            nonlocal attempted, succeeded
+            nonlocal attempted, succeeded, consecutive_failures, cut_short
             attempted += 1
             try:
                 sweep(channel, oid, comment_type, url, declared=declared)
             except Exception as exc:  # noqa: BLE001 - 单个内容失败不该让整轮作废
+                consecutive_failures += 1
                 self.last_content_errors.append({
                     "kind": "content", "channel": channel, "oid": str(oid), "url": url,
                     "error": f"{type(exc).__name__}: {exc}",
                 })
+                if (self.max_consecutive_content_failures
+                        and consecutive_failures >= self.max_consecutive_content_failures):
+                    # 连续失败说明出口 IP 整体被风控了：继续一个个撞只会把整轮拖到
+                    # 超时（每个被拦内容要烧掉 6 次尝试 × 冷却 + 退避）。提前收尾，
+                    # 把已经抓到的合并发布，剩下的内容下一轮重抓。
+                    cut_short = True
+                    self.last_round_cut_short = f"连续 {consecutive_failures} 个内容抓取失败，提前收尾"
             else:
                 succeeded += 1
+                consecutive_failures = 0
 
         videos: list[dict[str, Any]] = []
         try:
@@ -711,6 +744,8 @@ class BilibiliClient:
                 "error": f"{type(exc).__name__}: {exc}",
             })
         for index, video in enumerate(videos, start=1):
+            if cut_short:
+                break
             aid, bvid = video.get("aid"), video.get("bvid")
             if not aid:
                 self.last_content_errors.append({
@@ -731,6 +766,8 @@ class BilibiliClient:
                 "error": f"{type(exc).__name__}: {exc}",
             })
         for index, item in enumerate(dynamics, start=1):
+            if cut_short:
+                break
             basic = item.get("basic") or {}
             oid = basic.get("comment_id_str") or item.get("id_str")
             comment_type = int(basic.get("comment_type") or 17)
