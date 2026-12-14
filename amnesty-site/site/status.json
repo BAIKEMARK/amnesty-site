@@ -10,9 +10,9 @@
     "赦免"
   ],
   "durationSeconds": 308.0,
-  "checkedAt": "2026-12-14T08:02:52+08:00",
+  "checkedAt": "2026-12-14T22:44:02+08:00",
   "updatedAt": "2026-12-05T21:34:32+08:00",
-  "lastError": "BilibiliError: 动态 1277821494352674851 评论抓取未完成：HTTPError: 412 Client Error: Precondition Failed for url: https://api.bilibili.com/x/v2/reply/main?oid=117723392777927&type=1&mode=2&next=470&ps=20&pagination_str=%7B%22offset%22%3A%22CAESEDE4NDAzMzk0NTgzODk3NjAa3wIK3AKxzKvUswmgx4mowQmx8dajswnxvPXBswnB%2Bt3Lswnw%2FemowQngssurwQmwtLK%2FwQnw6%2Bq%2FwQmQ3rXPwQng6u%2FYwQnArKfiwQnw5vabwQmQ6vz6wAng%2B%2Fr6wAnh%2BMXMsgmBkanQsgnw9bGEwQmQ77%2BKwQmAr%2BOkwQngrrf2wAmwia%2B%2FwAngoozAwAmQk5DswAnAoPu7wAmR89n6sQmxyMr7sQmh0ev%2FsQnhhLOBsgmBjPeGsgmR95yMsgmA18ihwAng7rKowAmwmd20wAnA6du7wAnw58qSwAnRxuPEsQmBgc%2BxsQnh8Je0sQnxtbbLsQmx8MzasQnh9cbqsQmR4fLqsQnwxsvgvwnQrbnuvwmwgrCAwAnwu8qSwAmRrYyvsQmgw5HMvwnR36iPsQmRu%2BGRsQnh0qKYsQmRu%2B6asQnwi%2BG%2FvwmRyar1sAmB7oLbsAmB0NncsAnAuaqBvwkyAwjWAw%3D%3D%22%7D",
+  "lastError": "BilibiliError: 动态 1268724092193734675 评论抓取未完成：HTTPError: 412 Client Error: Precondition Failed for url: https://api.bilibili.com/x/v2/reply/main?oid=414995702&type=11&mode=2&next=0&ps=20&pagination_str=%7B%22offset%22%3A%22%22%7D",
   "truncatedContents": 2,
   "truncatedMissing": 27482,
   "incremental": true,
