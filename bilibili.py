@@ -145,6 +145,11 @@ class BilibiliClient:
         # 连续这么多内容失败就提前收尾：继续一个个撞只会把整轮拖到超时。
         self.max_consecutive_content_failures = max(0, int(max_consecutive_content_failures))
         self.last_round_cut_short = ""
+        # 抓取时间上限（time.monotonic 时刻）；只在 export_owned_comments 期间有值。
+        self._crawl_deadline: float | None = None
+        self._content_cut = False
+        # 全量对账的轮换记录：内容键 -> 上次全量抓到它的时间戳。
+        self.last_full_history: dict[str, int] = {}
         if hasattr(self.http, "headers"):
             self.http.headers.update({
                 "User-Agent": "Mozilla/5.0 BilibiliPersonalityAgent/1.0",
@@ -210,6 +215,13 @@ class BilibiliClient:
         except Exception:  # noqa: BLE001 - 指纹只影响风控概率，取不到就照旧抓
             self._buvid_unavailable = True
         return self._buvid or {}
+
+    def _out_of_time(self) -> bool:
+        """是否超过本轮抓取时间上限；超过时顺带标记当前内容没抓完。"""
+        if self._crawl_deadline is None or time.monotonic() < self._crawl_deadline:
+            return False
+        self._content_cut = True
+        return True
 
     def _wait_for_comment_slot(self) -> None:
         """评论请求的节流：固定间隔 + 随机抖动 + 412 之后的全局冷却。"""
@@ -374,6 +386,8 @@ class BilibiliClient:
         received = 0
         empty_retries = 0
         while True:
+            if self._out_of_time():
+                return collected
             try:
                 data = self._comment_json(
                     self.API + "/x/v2/reply/reply",
@@ -454,6 +468,8 @@ class BilibiliClient:
                 result.append(item)
 
         while True:
+            if seen_cursors and self._out_of_time():
+                return result
             request_cursor = (next_page, offset or "")
             if request_cursor in seen_cursors:
                 raise BilibiliError(f"评论分页游标重复，内容 {oid} 的抓取未完成")
@@ -645,6 +661,8 @@ class BilibiliClient:
         *,
         watermarks: dict[str, int] | None = None,
         thread_refresh_seconds: int = 86_400,
+        time_budget_seconds: float = 0,
+        full_history: dict[str, int] | None = None,
     ) -> list[dict[str, Any]]:
         """Fetch visible comments on every owned video and dynamic.
 
@@ -657,7 +675,11 @@ class BilibiliClient:
         where it was, so the next round re-reads it. After
         ``max_consecutive_content_failures`` failures in a row the round stops
         early (``last_round_cut_short``) instead of grinding towards the job
-        timeout. The round still raises when nothing could be read at all. New
+        timeout. ``time_budget_seconds`` (0 = unlimited) stops the crawl the same
+        way once it is used up; an unfinished content keeps its old watermark.
+        Pass ``full_history`` (``{内容键: 上次全量抓取时间}``) on a full crawl to
+        read the longest-unvisited content first, so that successive budgeted
+        runs cover everything. The round still raises when nothing could be read at all. New
         watermarks are exposed on
         ``self.last_watermarks`` so the caller can advance them only after the
         data has been persisted.
@@ -669,6 +691,8 @@ class BilibiliClient:
         self.last_watermark_updates = 0
         self.last_content_errors = []
         self.last_round_cut_short = ""
+        history = {str(key): int(value or 0) for key, value in (full_history or {}).items()}
+        deadline = time.monotonic() + time_budget_seconds if time_budget_seconds > 0 else None
 
         def sweep(channel: str, oid: int | str, comment_type: int, url: str, declared: int = 0) -> None:
             nonlocal records
@@ -699,9 +723,11 @@ class BilibiliClient:
                 default=0,
             )
             # 全量抓取同样回填水位，否则下一次又会从头再抓一遍。
-            updated[key] = max(floor, newest)
-            if updated[key] > floor:
-                self.last_watermark_updates += 1
+            # 超时打断的内容只拿到了一部分：水位不动，免得把没读到的当成读过。
+            if not self._content_cut:
+                updated[key] = max(floor, newest)
+                if updated[key] > floor:
+                    self.last_watermark_updates += 1
             records.extend(self.comment_record(x, channel=channel, oid=oid, comment_type=comment_type, url=url) for x in found)
 
         attempted = 0
@@ -743,20 +769,6 @@ class BilibiliClient:
                 "kind": "list", "channel": "视频", "oid": "", "url": "",
                 "error": f"{type(exc).__name__}: {exc}",
             })
-        for index, video in enumerate(videos, start=1):
-            if cut_short:
-                break
-            aid, bvid = video.get("aid"), video.get("bvid")
-            if not aid:
-                self.last_content_errors.append({
-                    "kind": "content", "channel": "视频", "oid": "", "url": "",
-                    "error": f"投稿列表第 {index} 项缺少 aid，无法确认评论抓取完整",
-                })
-                continue
-            url = f"https://www.bilibili.com/video/{bvid}" if bvid else ""
-            attempt("视频", aid, 1, url, declared=int(video.get("comment") or 0))
-            if progress:
-                progress("视频", index, len(videos), len(records))
         dynamics: list[dict[str, Any]] = []
         try:
             dynamics = self.get_owned_dynamics()
@@ -765,9 +777,19 @@ class BilibiliClient:
                 "kind": "list", "channel": "动态", "oid": "", "url": "",
                 "error": f"{type(exc).__name__}: {exc}",
             })
+        # (渠道, 内容ID, 评论区类型, 链接, 声明条数, 渠道内序号, 渠道总数)
+        queue: list[tuple[str, Any, int, str, int, int, int]] = []
+        for index, video in enumerate(videos, start=1):
+            aid, bvid = video.get("aid"), video.get("bvid")
+            if not aid:
+                self.last_content_errors.append({
+                    "kind": "content", "channel": "视频", "oid": "", "url": "",
+                    "error": f"投稿列表第 {index} 项缺少 aid，无法确认评论抓取完整",
+                })
+                continue
+            url = f"https://www.bilibili.com/video/{bvid}" if bvid else ""
+            queue.append(("视频", aid, 1, url, int(video.get("comment") or 0), index, len(videos)))
         for index, item in enumerate(dynamics, start=1):
-            if cut_short:
-                break
             basic = item.get("basic") or {}
             oid = basic.get("comment_id_str") or item.get("id_str")
             comment_type = int(basic.get("comment_type") or 17)
@@ -775,9 +797,35 @@ class BilibiliClient:
                 continue
             url = f"https://www.bilibili.com/opus/{item.get('id_str')}" if item.get("id_str") else ""
             stat = (((item.get("modules") or {}).get("module_stat") or {}).get("comment") or {})
-            attempt("动态", oid, comment_type, url, declared=int(stat.get("count") or 0))
-            if progress:
-                progress("动态", index, len(dynamics), len(records))
+            queue.append(("动态", oid, comment_type, url, int(stat.get("count") or 0), index, len(dynamics)))
+        if full_history is not None:
+            queue.sort(key=lambda task: history.get(self.content_watermark_key(task[0], task[1]), 0))
+        unfinished = 0
+        self._crawl_deadline = deadline
+        try:
+            for position, (channel, oid, comment_type, url, declared, index, total) in enumerate(queue):
+                if cut_short:
+                    break
+                if deadline is not None and time.monotonic() >= deadline:
+                    unfinished += len(queue) - position
+                    break
+                self._content_cut = False
+                # 抓过就记时间（含失败和超时打断），下一轮全量排到队尾，避免它一直占着队首。
+                if full_history is not None:
+                    history[self.content_watermark_key(channel, oid)] = int(time.time())
+                attempt(channel, oid, comment_type, url, declared=declared)
+                if self._content_cut:
+                    unfinished += 1
+                if progress:
+                    progress(channel, index, total, len(records))
+        finally:
+            self._crawl_deadline = None
+            self._content_cut = False
+        self.last_full_history = history
+        if unfinished:
+            self.last_round_cut_short = (
+                f"达到抓取时间上限（{time_budget_seconds / 60:.0f} 分钟），{unfinished} 个内容没抓完，留到下一轮"
+            )
         if attempted and not succeeded:
             # 一个内容都没抓成：这不是「部分成功」，不能当成正常轮次发布。
             first = self.last_content_errors[0] if self.last_content_errors else {}
