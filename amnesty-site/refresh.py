@@ -47,6 +47,9 @@ DEFAULT_KEYWORDS = ["赦免"]
 COMMENT_REQUEST_INTERVAL = 0.3
 # 连续这么多内容抓取失败就提前收尾，把已抓到的合并发布，避免整轮被拖到超时。
 MAX_CONSECUTIVE_CONTENT_FAILURES = 3
+# 单轮抓评论最多用这么久（分钟）。workflow 150 分钟强杀后什么都不会提交，
+# 到点就收尾发布，剩下的下一轮接着抓；余量留给判定、头像和打包。
+MAX_FETCH_MINUTES = 100
 CHINA_TIME = timezone(timedelta(hours=8))
 
 
@@ -101,6 +104,8 @@ def fetch_rows(
     private_window_minutes: int = 180,
     private_limit: int = 2000,
     include_private: bool = True,
+    time_budget_seconds: float = 0,
+    full_history: dict[str, int] | None = None,
 ) -> tuple[list[dict[str, Any]], dict[str, int] | None, dict[str, Any]]:
     """抓评论（可增量）+ 近期私信。返回（行, 新水位, 统计）。"""
     from bilibili import BilibiliClient, BilibiliError
@@ -124,13 +129,21 @@ def fetch_rows(
         progress=progress,
         watermarks=watermarks,
         thread_refresh_seconds=thread_window_seconds,
+        time_budget_seconds=time_budget_seconds,
+        full_history=full_history,
     )
     new_watermarks = dict(client.last_watermarks)
     meta: dict[str, Any] = {
         "incremental": watermarks is not None,
         "commentRows": len(rows),
         "changedContents": client.last_watermark_updates,
+        # status.json 会沿用上一轮字段，这里每轮写默认值，免得旧的报错一直挂着。
+        "cutShort": "",
+        "contentErrors": [],
+        "contentFailed": 0,
     }
+    if full_history is not None:
+        meta["fullHistory"] = dict(client.last_full_history)
     truncations = [info for info in client.last_truncations.values() if info.get("kind") == "content"]
     if truncations:
         meta["truncatedContents"] = len(truncations)
@@ -240,6 +253,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--dry-run", action="store_true", help="只报告差异，不写文件")
     parser.add_argument("--full", action="store_true",
                         help="忽略水位做全量重抓（约 68 分钟）。默认增量：翻到上次水位就停")
+    parser.add_argument("--max-fetch-minutes", type=float, default=MAX_FETCH_MINUTES,
+                        help=f"抓评论的时间上限（分钟，0=不限；默认 {MAX_FETCH_MINUTES}）")
     parser.add_argument("--thread-window-hours", type=float, default=24,
                         help="增量时，水位之前多少小时内仍重扫楼中楼（默认 24 小时）")
     parser.add_argument("--private-window-minutes", type=int, default=180,
@@ -278,6 +293,8 @@ def main(argv: list[str] | None = None) -> int:
                 private_window_minutes=args.private_window_minutes,
                 private_limit=args.private_limit,
                 include_private=not args.no_private,
+                time_budget_seconds=args.max_fetch_minutes * 60,
+                full_history=dict(crawl_state.get("full") or {}) if args.full else None,
             )
         else:
             rows = read_reviewed(args.source)
@@ -287,6 +304,9 @@ def main(argv: list[str] | None = None) -> int:
         if not args.dry_run:
             write_status(status_path, result="failed", lastError=message)
         return 1
+
+    # 轮换记录存进 crawl-state，不进对外的 status.json；增量轮次原样保留。
+    full_history = meta.pop("fullHistory", None) or dict(crawl_state.get("full") or {})
 
     rejected: list[dict[str, Any]] = []
     matched, scope = judge_rows(
@@ -337,13 +357,15 @@ def main(argv: list[str] | None = None) -> int:
     # 水位和语境只在名册落盘之后才前进：中途失败时下一轮还会重抓同一段，
     # 靠 merge_rows 去重，不会漏也不会重复。
     merged_scope = sorted({str(key) for key in known_scope} | {str(key) for key in scope})
-    contents = new_watermarks if new_watermarks is not None else dict(crawl_state.get("contents") or {})
+    # 合并而不是覆盖：全量轮次里没抓到的内容要保留旧水位，否则下一轮增量会从头重抓。
+    contents = {**(crawl_state.get("contents") or {}), **(new_watermarks or {})}
     if contents or merged_scope:
         write_atomic(state_path, json.dumps({
             "version": 1,
             "updatedAt": now().isoformat(timespec="seconds"),
             "contents": contents,
             "scope": merged_scope,
+            "full": full_history,
         }, ensure_ascii=False, indent=2) + "\n")
 
     if args.csv_out:
