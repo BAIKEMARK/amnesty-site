@@ -1,5 +1,5 @@
 {
- "updatedAt": "2026-12-17T03:13:54+08:00",
+ "updatedAt": "2026-12-17T10:01:51+08:00",
  "real": {
   "admitted": 0,
   "pending": 0,
@@ -10,9 +10,7 @@
   "realTotal": 800
  },
  "daily": {
-  "created": [
-   "2026-12-20"
-  ],
+  "created": [],
   "scheduledThrough": "2026-12-20",
   "aiTrapsUnusedRecently": 0,
   "warnings": []
