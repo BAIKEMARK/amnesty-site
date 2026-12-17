@@ -1,24 +1,24 @@
 {
   "result": "partial",
   "people": 30565,
-  "comments": 39785,
-  "addedPeople": 4,
+  "comments": 39793,
+  "addedPeople": 0,
   "addedComments": 8,
   "excluded": 0,
   "source": "fetch",
   "keywords": [
     "赦免"
   ],
-  "durationSeconds": 863.7,
-  "checkedAt": "2026-12-17T03:13:56+08:00",
-  "updatedAt": "2026-12-17T03:13:56+08:00",
-  "lastError": "3 个内容抓取未完成，详见 contentErrors",
+  "durationSeconds": 2049.8,
+  "checkedAt": "2026-12-17T10:01:53+08:00",
+  "updatedAt": "2026-12-17T10:01:53+08:00",
+  "lastError": "5 个内容抓取未完成，详见 contentErrors",
   "truncatedContents": 2,
   "truncatedMissing": 27482,
   "incremental": true,
-  "commentRows": 541,
-  "changedContents": 8,
-  "privateMessages": 0,
+  "commentRows": 4064,
+  "changedContents": 21,
+  "privateMessages": 2,
   "backfill": "手动补 4 人：模板请愿文（动态下）",
   "truncatedList": [
     {
@@ -46,26 +46,40 @@
   "contentErrors": [
     {
       "kind": "content",
-      "channel": "视频",
-      "oid": "117478227187908",
-      "url": "https://www.bilibili.com/video/BV1p1nz6qEBN",
-      "error": "HTTPError: 412 Client Error: Precondition Failed for url: https://api.bilibili.com/x/v2/reply/main?oid=117478227187908&type=1&mode=2&next=1971&ps=20&pagination_str=%7B%22offset%22%3A%22CAESEDE4NDA1ODYzNzkyNTQ5NjkaIAoe8fTIz6YJgav%2F0rEJ8PO52rQJkJSo6rQJ0PjejsEJMgMIsw8%3D%22%7D"
+      "channel": "动态",
+      "oid": "117682187801978",
+      "url": "https://www.bilibili.com/opus/1274958610871353346",
+      "error": "HTTPError: 412 Client Error: Precondition Failed for url: https://api.bilibili.com/x/v2/reply/main?oid=117682187801978&type=1&mode=2&next=0&ps=20&pagination_str=%7B%22offset%22%3A%22%22%7D"
     },
     {
       "kind": "content",
-      "channel": "视频",
-      "oid": "117476767567980",
-      "url": "https://www.bilibili.com/video/BV1rwnv6nEuV",
-      "error": "HTTPError: 412 Client Error: Precondition Failed for url: https://api.bilibili.com/x/v2/reply/main?oid=117476767567980&type=1&mode=2&next=0&ps=20&pagination_str=%7B%22offset%22%3A%22%22%7D"
+      "channel": "动态",
+      "oid": "416746374",
+      "url": "https://www.bilibili.com/opus/1274664027702689792",
+      "error": "HTTPError: 412 Client Error: Precondition Failed for url: https://api.bilibili.com/x/v2/reply/main?oid=416746374&type=11&mode=2&next=0&ps=20&pagination_str=%7B%22offset%22%3A%22%22%7D"
     },
     {
       "kind": "content",
-      "channel": "视频",
-      "oid": "117471533076798",
-      "url": "https://www.bilibili.com/video/BV1VXJf66Eyy",
-      "error": "HTTPError: 412 Client Error: Precondition Failed for url: https://api.bilibili.com/x/v2/reply/main?oid=117471533076798&type=1&mode=2&next=0&ps=20&pagination_str=%7B%22offset%22%3A%22%22%7D"
+      "channel": "动态",
+      "oid": "117541578021412",
+      "url": "https://www.bilibili.com/opus/1265949358659993636",
+      "error": "HTTPError: 412 Client Error: Precondition Failed for url: https://api.bilibili.com/x/v2/reply/main?oid=117541578021412&type=1&mode=2&next=693&ps=20&pagination_str=%7B%22offset%22%3A%22CAESEDE4NDA2MTE0NDg1Njg3OTQaDgoM4cy0kq4J8bT9u7IJMgMItQU%3D%22%7D"
+    },
+    {
+      "kind": "content",
+      "channel": "动态",
+      "oid": "414114300",
+      "url": "https://www.bilibili.com/opus/1265763712992542739",
+      "error": "HTTPError: 412 Client Error: Precondition Failed for url: https://api.bilibili.com/x/v2/reply/main?oid=414114300&type=11&mode=2&next=0&ps=20&pagination_str=%7B%22offset%22%3A%22%22%7D"
+    },
+    {
+      "kind": "content",
+      "channel": "动态",
+      "oid": "117538977616143",
+      "url": "https://www.bilibili.com/opus/1265578273485619298",
+      "error": "HTTPError: 412 Client Error: Precondition Failed for url: https://api.bilibili.com/x/v2/reply/main?oid=117538977616143&type=1&mode=2&next=0&ps=20&pagination_str=%7B%22offset%22%3A%22%22%7D"
     }
   ],
-  "contentFailed": 3,
+  "contentFailed": 5,
   "cutShort": "连续 3 个内容抓取失败，提前收尾"
 }
