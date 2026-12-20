@@ -2,22 +2,22 @@
   "result": "partial",
   "people": 30600,
   "comments": 39868,
-  "addedPeople": 4,
-  "addedComments": 7,
+  "addedPeople": 0,
+  "addedComments": 0,
   "excluded": 0,
   "source": "fetch",
   "keywords": [
     "赦免"
   ],
-  "durationSeconds": 865.2,
-  "checkedAt": "2026-12-21T02:50:33+08:00",
-  "updatedAt": "2026-12-21T02:50:33+08:00",
+  "durationSeconds": 969.3,
+  "checkedAt": "2026-12-21T07:57:23+08:00",
+  "updatedAt": "2026-12-21T07:57:23+08:00",
   "lastError": "3 个内容抓取未完成，详见 contentErrors",
   "truncatedContents": 2,
   "truncatedMissing": 27482,
   "incremental": true,
-  "commentRows": 762,
-  "changedContents": 8,
+  "commentRows": 2508,
+  "changedContents": 11,
   "privateMessages": 0,
   "backfill": "手动补 4 人：模板请愿文（动态下）",
   "truncatedList": [
@@ -47,23 +47,23 @@
     {
       "kind": "content",
       "channel": "动态",
-      "oid": "117813352078871",
-      "url": "https://www.bilibili.com/opus/1283554352283254786",
-      "error": "HTTPError: 412 Client Error: Precondition Failed for url: https://api.bilibili.com/x/v2/reply/main?oid=117813352078871&type=1&mode=2&next=95&ps=20&pagination_str=%7B%22offset%22%3A%22CAESEDE4NDA5Mzg4NDMwODk0NjEaGgoY0LGVsMQJsbml8rUJoeCr5bUJgIHxmMQJMgIIXw%3D%3D%22%7D"
+      "oid": "415607438",
+      "url": "https://www.bilibili.com/opus/1270774342083411988",
+      "error": "HTTPError: 412 Client Error: Precondition Failed for url: https://api.bilibili.com/x/v2/reply/main?oid=415607438&type=11&mode=2&next=0&ps=20&pagination_str=%7B%22offset%22%3A%22%22%7D"
     },
     {
       "kind": "content",
       "channel": "动态",
-      "oid": "419307225",
-      "url": "https://www.bilibili.com/opus/1283193059628023830",
-      "error": "HTTPError: 412 Client Error: Precondition Failed for url: https://api.bilibili.com/x/v2/reply/main?oid=419307225&type=11&mode=2&next=0&ps=20&pagination_str=%7B%22offset%22%3A%22%22%7D"
+      "oid": "415516705",
+      "url": "https://www.bilibili.com/opus/1270586411520622611",
+      "error": "HTTPError: 412 Client Error: Precondition Failed for url: https://api.bilibili.com/x/v2/reply/main?oid=415516705&type=11&mode=2&next=0&ps=20&pagination_str=%7B%22offset%22%3A%22%22%7D"
     },
     {
       "kind": "content",
       "channel": "动态",
-      "oid": "419103970",
-      "url": "https://www.bilibili.com/opus/1282810725969952787",
-      "error": "HTTPError: 412 Client Error: Precondition Failed for url: https://api.bilibili.com/x/v2/reply/main?oid=419103970&type=11&mode=2&next=0&ps=20&pagination_str=%7B%22offset%22%3A%22%22%7D"
+      "oid": "117612898032449",
+      "url": "https://www.bilibili.com/opus/1270417443217473572",
+      "error": "HTTPError: 412 Client Error: Precondition Failed for url: https://api.bilibili.com/x/v2/reply/main?oid=117612898032449&type=1&mode=2&next=0&ps=20&pagination_str=%7B%22offset%22%3A%22%22%7D"
     }
   ],
   "contentFailed": 3,
