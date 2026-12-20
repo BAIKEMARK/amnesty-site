@@ -1,23 +1,23 @@
 {
-  "result": "ok",
-  "people": 30595,
-  "comments": 39859,
-  "addedPeople": 14,
-  "addedComments": 28,
+  "result": "partial",
+  "people": 30596,
+  "comments": 39861,
+  "addedPeople": 1,
+  "addedComments": 2,
   "excluded": 0,
   "source": "fetch",
   "keywords": [
     "赦免"
   ],
-  "durationSeconds": 6032.3,
-  "checkedAt": "2026-12-20T19:04:57+08:00",
-  "updatedAt": "2026-12-20T19:04:57+08:00",
-  "lastError": "",
+  "durationSeconds": 850.9,
+  "checkedAt": "2026-12-20T20:51:28+08:00",
+  "updatedAt": "2026-12-20T20:51:28+08:00",
+  "lastError": "3 个内容抓取未完成，详见 contentErrors",
   "truncatedContents": 2,
   "truncatedMissing": 27482,
   "incremental": true,
-  "commentRows": 12446,
-  "changedContents": 8,
+  "commentRows": 593,
+  "changedContents": 5,
   "privateMessages": 0,
   "backfill": "手动补 4 人：模板请愿文（动态下）",
   "truncatedList": [
@@ -43,7 +43,29 @@
     }
   ],
   "privateError": "BilibiliApiError: code=-509 请求过于频繁，请稍后再试",
-  "contentErrors": [],
-  "contentFailed": 0,
-  "cutShort": "达到抓取时间上限（100 分钟），156 个内容没抓完，留到下一轮"
+  "contentErrors": [
+    {
+      "kind": "content",
+      "channel": "视频",
+      "oid": "117505909593498",
+      "url": "https://www.bilibili.com/video/BV1SEn96HEp8",
+      "error": "HTTPError: 412 Client Error: Precondition Failed for url: https://api.bilibili.com/x/v2/reply/main?oid=117505909593498&type=1&mode=2&next=12497&ps=20&pagination_str=%7B%22offset%22%3A%22CAESEDE4NDA5MTY3OTAwNjgxMTQaADIDCNFh%22%7D"
+    },
+    {
+      "kind": "content",
+      "channel": "视频",
+      "oid": "117500943536205",
+      "url": "https://www.bilibili.com/video/BV1cYH56YESE",
+      "error": "HTTPError: 412 Client Error: Precondition Failed for url: https://api.bilibili.com/x/v2/reply/main?oid=117500943536205&type=1&mode=2&next=0&ps=20&pagination_str=%7B%22offset%22%3A%22%22%7D"
+    },
+    {
+      "kind": "content",
+      "channel": "视频",
+      "oid": "117495054733380",
+      "url": "https://www.bilibili.com/video/BV139HA6JEE6",
+      "error": "HTTPError: 412 Client Error: Precondition Failed for url: https://api.bilibili.com/x/v2/reply/main?oid=117495054733380&type=1&mode=2&next=0&ps=20&pagination_str=%7B%22offset%22%3A%22%22%7D"
+    }
+  ],
+  "contentFailed": 3,
+  "cutShort": "连续 3 个内容抓取失败，提前收尾"
 }
