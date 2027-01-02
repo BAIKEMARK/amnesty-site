@@ -1,7 +1,7 @@
 {
   "result": "partial",
-  "people": 30649,
-  "comments": 40105,
+  "people": 30651,
+  "comments": 40111,
   "addedPeople": 2,
   "addedComments": 6,
   "excluded": 0,
@@ -9,16 +9,16 @@
   "keywords": [
     "赦免"
   ],
-  "durationSeconds": 884.5,
-  "checkedAt": "2027-01-02T08:06:07+08:00",
-  "updatedAt": "2027-01-02T08:06:07+08:00",
+  "durationSeconds": 888.0,
+  "checkedAt": "2027-01-02T15:00:39+08:00",
+  "updatedAt": "2027-01-02T15:00:39+08:00",
   "lastError": "3 个内容抓取未完成，详见 contentErrors",
   "truncatedContents": 2,
   "truncatedMissing": 27482,
   "incremental": true,
-  "commentRows": 1334,
-  "changedContents": 6,
-  "privateMessages": 0,
+  "commentRows": 1128,
+  "changedContents": 12,
+  "privateMessages": 1,
   "backfill": "手动补 4 人：模板请愿文（动态下）",
   "truncatedList": [
     {
@@ -49,7 +49,7 @@
       "channel": "动态",
       "oid": "117881417242162",
       "url": "https://www.bilibili.com/opus/1288035373252870208",
-      "error": "HTTPError: 412 Client Error: Precondition Failed for url: https://api.bilibili.com/x/v2/reply/main?oid=117881417242162&type=1&mode=2&next=527&ps=20&pagination_str=%7B%22offset%22%3A%22CAESEDE4NDIwMTk5MTAzODE5MzEaJgok0NXp48gJkLbz18gJ0cGyk7oJsJfBysgJ8LHxysgJkMeRysgJMgMIjwQ%3D%22%7D"
+      "error": "HTTPError: 412 Client Error: Precondition Failed for url: https://api.bilibili.com/x/v2/reply/main?oid=117881417242162&type=1&mode=2&next=590&ps=20&pagination_str=%7B%22offset%22%3A%22CAESEDE4NDIwNDUzNzYzNjkyNDUaDgoM0NXp48gJkLbz18gJMgMIzgQ%3D%22%7D"
     },
     {
       "kind": "content",
